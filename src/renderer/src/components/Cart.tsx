@@ -49,10 +49,10 @@ interface CartProps {
   orderCreatedAt?: string | null
   sentAt?: string | null
   processing?: boolean
-  onAutoVoid?: (reason: string) => void
-  onItemRemoved?: (orderId: string, item: RemovedItem, reason: string, remarks?: string, disposition?: string) => void
+  onAutoVoid?: (reason: string, approvedBy?: string) => void
+  onItemRemoved?: (orderId: string, item: RemovedItem, reason: string, remarks?: string, disposition?: string, approvedBy?: string) => void
   /** Void part of a sent line (qty < line qty). */
-  onPartialVoid?: (orderId: string, item: RemovedItem, voidQty: number, reason: string, remarks?: string, disposition?: string) => Promise<void> | void
+  onPartialVoid?: (orderId: string, item: RemovedItem, voidQty: number, reason: string, remarks?: string, disposition?: string, approvedBy?: string) => Promise<void> | void
 }
 
 export default function Cart({ onPlaceOrder, floorAfterSend, onPrintBill, stage, quickSaleNoKot, onUpdateOnly, onPay, onDirectPay, onHold, onNewOrder, onMoveTable, taxRate, taxLabel = 'VAT', isOrderPlaced = false, activeOrderId, orderNumber, orderCreatedAt, sentAt, processing, onAutoVoid, onItemRemoved, onPartialVoid }: CartProps) {
@@ -177,12 +177,12 @@ export default function Cart({ onPlaceOrder, floorAfterSend, onPrintBill, stage,
     const removed: RemovedItem = { dbId: line.dbId, itemName: line.itemName, qty: partial ? r.qty : line.qty, rate: line.rate, amount: partial ? roundMoney((line.amount / line.qty) * r.qty) : line.amount }
     if (partial) {
       updateItemQty(line.id, line.qty - r.qty)
-      if (orderId && onPartialVoid) await onPartialVoid(orderId, removed, r.qty, r.reason, r.remarks, r.disposition)
+      if (orderId && onPartialVoid) await onPartialVoid(orderId, removed, r.qty, r.reason, r.remarks, r.disposition, r.approver?.name)
     } else {
       const wasLast = items.length === 1
       removeItem(line.id)
-      if (orderId && onItemRemoved) onItemRemoved(orderId, removed, r.reason, r.remarks, r.disposition)
-      if (wasLast && orderId && onAutoVoid) onAutoVoid(r.reason)
+      if (orderId && onItemRemoved) onItemRemoved(orderId, removed, r.reason, r.remarks, r.disposition, r.approver?.name)
+      if (wasLast && orderId && onAutoVoid) onAutoVoid(r.reason, r.approver?.name)
     }
     setVoidFor(null)
     setSelected(null)

@@ -257,7 +257,7 @@ const api = {
   // Waiter Orders
   waiterOrders: {
     getPending: () => ipcRenderer.invoke('waiterOrders:getPending'),
-    accept: (name: string) => ipcRenderer.invoke('waiterOrders:accept', name),
+    accept: (name: string, confirmed?: boolean) => ipcRenderer.invoke('waiterOrders:accept', name, confirmed),
     reject: (name: string) => ipcRenderer.invoke('waiterOrders:reject', name)
   },
 

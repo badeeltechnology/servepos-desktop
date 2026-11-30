@@ -884,7 +884,7 @@ export default function POS() {
           onWaiter={() => setShowWaiterOrders(true)}
           onBack={() => (cart.items.length || !homeTables ? setView('till') : goHome())}
           onOpen={handleResumeOrder}
-          onVoid={async (orderId, r) => voidWholeOrder(orderId, r.reason, r.remarks, r.disposition, user?.name || 'Supervisor')}
+          onVoid={async (orderId, r) => voidWholeOrder(orderId, r.reason, r.remarks, r.disposition, r.approver?.name || user?.name || 'Supervisor')}
           onRefresh={loadActiveOrders}
         />
       ) : view === 'history' ? (
@@ -937,19 +937,22 @@ export default function POS() {
                 orderCreatedAt={orderMeta.createdAt}
                 sentAt={orderMeta.sentAt}
                 processing={processing}
-                onItemRemoved={activeOrderId ? async (orderId, item, reason, remarks, disposition) => {
+                onItemRemoved={activeOrderId ? async (orderId, item, reason, remarks, disposition, approvedBy) => {
+                  // voided_by is who approved: the supervisor (PIN or fingerprint), or the cashier when they are one
+                  const by = approvedBy || user?.name || ''
                   // Flag item as voided in DB (keeps audit trail, excludes from receipt)
                   if (item.dbId) {
-                    try { await window.api.orderItems.void(item.dbId, reason, user?.name || '', remarks, disposition) } catch {}
+                    try { await window.api.orderItems.void(item.dbId, reason, by, remarks, disposition) } catch {}
                   }
                   // Update order totals (getOrderItems already excludes voided)
                   const dbItems = await window.api.orderItems.get(orderId)
                   const newSubtotal = roundMoney(dbItems.reduce((s: number, i: any) => s + i.amount, 0))
                   await window.api.orders.update(orderId, { subtotal: newSubtotal, grandTotal: newSubtotal })
                   // Print void slip
-                  try { await window.api.print.voidSlip(orderId, reason, user?.name || '', [item], remarks, disposition) } catch {}
+                  try { await window.api.print.voidSlip(orderId, reason, by, [item], remarks, disposition) } catch {}
                 } : undefined}
-                onPartialVoid={activeOrderId ? async (orderId, item, voidQty, reason, remarks, disposition) => {
+                onPartialVoid={activeOrderId ? async (orderId, item, voidQty, reason, remarks, disposition, approvedBy) => {
+                  const by = approvedBy || user?.name || ''
                   // Keep the rest of the line; record the voided part as its own voided row (audit trail)
                   const line = useCartStore.getState().items.find((i) => i.dbId === item.dbId)
                   if (item.dbId && line) {
@@ -961,18 +964,19 @@ export default function POS() {
                         modifiers: line.modifiers.length ? JSON.stringify(line.modifiers) : null, modifierTotal: line.modifierTotal,
                         specialInstructions: line.specialInstructions || null
                       })
-                      await window.api.orderItems.void(vid, reason, user?.name || '', remarks, disposition)
+                      await window.api.orderItems.void(vid, reason, by, remarks, disposition)
                     } catch {}
                   }
                   const dbItems = await window.api.orderItems.get(orderId)
                   const newSubtotal = roundMoney(dbItems.reduce((s: number, i: any) => s + i.amount, 0))
                   await window.api.orders.update(orderId, { subtotal: newSubtotal, grandTotal: newSubtotal })
-                  try { await window.api.print.voidSlip(orderId, reason, user?.name || '', [{ ...item, qty: voidQty }], remarks, disposition) } catch {}
+                  try { await window.api.print.voidSlip(orderId, reason, by, [{ ...item, qty: voidQty }], remarks, disposition) } catch {}
                 } : undefined}
-                onAutoVoid={activeOrderId ? async (reason) => {
+                onAutoVoid={activeOrderId ? async (reason, approvedBy) => {
                   const voidReason = reason || 'All items removed'
-                  await window.api.orders.update(activeOrderId, { status: 'Void', voidReason })
-                  try { await window.api.print.voidSlip(activeOrderId, voidReason, user?.name || '') } catch {}
+                  const by = approvedBy || user?.name || ''
+                  await window.api.orders.update(activeOrderId, { status: 'Void', voidReason, voidedBy: by })
+                  try { await window.api.print.voidSlip(activeOrderId, voidReason, by) } catch {}
                   const order = await window.api.orders.get(activeOrderId)
                   if (order?.table_name) await window.api.tables.updateStatus(order.table_name, 'Available').catch(() => {})
                   resetTicket()
