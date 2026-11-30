@@ -1015,7 +1015,7 @@ export function registerIpcHandlers(): void {
               cashier_name: null,
               status: statusMap[wo.status] || 'Open',
               order_notes: wo.notes || null,
-              created_at: wo.creation,
+              created_at: wo.creation_utc || wo.creation, // with its zone on newer servers
               waiter_order_name: wo.name,
               is_remote: 1, // marker so frontend knows this is remote
               items_summary: (wo.items || []).map((i: any) => `${i.item_name} x${i.qty}`).join(', '),
