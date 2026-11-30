@@ -264,3 +264,25 @@ test('items an outlet stops selling are hidden but keep their details for sales,
   assert.deepEqual(menu.map(i=>[i.item_code,i.rate]),[['COFFEE',16]])
   assert.equal((await db.all('SELECT COUNT(*) n FROM item_modifier_groups'))[0].n,1)
 })
+
+test('rows whose parent is gone are repaired, not a reason to refuse to start',async t=>{
+  const directory=fixture(t)
+  // a long-used sql.js POS: a sale by a cashier who was later deleted, and a payment of an order that is gone
+  const SQL=await initSqlJs(),old=new SQL.Database()
+  // some older installs made orders with the cashier foreign key
+  old.run(schema.replace('voided_by TEXT, void_disposition TEXT);','voided_by TEXT, void_disposition TEXT, FOREIGN KEY (cashier_id) REFERENCES users(id));'))
+  old.run("INSERT INTO users(id,name,pin_hash,role) VALUES ('cashier','Test Cashier','test','cashier')")
+  old.run("INSERT INTO sessions(id,user_id,status,user_name) VALUES ('shift','cashier','Closed','Test Cashier')")
+  old.run("INSERT INTO orders(id,order_number,order_type,status,cashier_id,session_id,grand_total) VALUES ('old-sale','TEST-009','Takeaway','Completed','deleted-cashier','shift',15)")
+  old.run("INSERT INTO order_payments(id,order_id,payment_method,amount) VALUES ('lost','no-such-order','Cash',9)")
+  fs.writeFileSync(path.join(directory,'servepos.db'),Buffer.from(old.export()));old.close()
+  const db=client(t),opened=await db.request('open',directory)
+  assert.ok(opened.archive)
+  const sale=await query(db,'getOrder','old-sale')
+  assert.equal(sale.grand_total,15);assert.equal(sale.cashier_id,'deleted-cashier')
+  const removed=(await db.all("SELECT name,is_active,pin_hash FROM users WHERE id='deleted-cashier'"))[0]
+  assert.deepEqual([removed.name,removed.is_active,removed.pin_hash],['Removed user',0,'!'])
+  const kept=await db.all('SELECT table_name,row_json FROM migration_orphans')
+  assert.equal(kept.length,1);assert.equal(kept[0].table_name,'order_payments');assert.match(kept[0].row_json,/no-such-order/)
+  assert.equal((await db.all('PRAGMA foreign_key_check')).length,0)
+})

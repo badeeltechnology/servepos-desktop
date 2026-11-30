@@ -111,6 +111,7 @@ export async function openStorage(directory: string, choice?: RecoveryChoice): P
     setDb(migration)
     migration.transaction(() => {
       createTables(); runMigrations(); createTables()
+      repairOrphans(migration)
       const violations = migration.pragma('foreign_key_check') as unknown[]
       if (violations.length) throw new Error(`Migration found ${violations.length} foreign-key violations; original files preserved`)
       migration.pragma(`user_version = ${SCHEMA_VERSION}`)
@@ -126,6 +127,47 @@ export async function openStorage(directory: string, choice?: RecoveryChoice): P
   renameSync(stage, target); flushDirectory(directory)
   const opened = await openStorage(directory)
   return {...opened, archive}
+}
+
+interface Violation { table: string; rowid: number | null; parent: string; fkid: number }
+const quote = (name: string) => '"' + name.replace(/"/g, '""') + '"'
+
+/**
+ * The old sql.js database never enforced foreign keys, so a long-used POS can hold rows whose
+ * parent is gone: a shift of a cashier who was deleted, a modifier link to a removed item.
+ * Rather than refuse to start, repair them in the migration copy (the original files stay):
+ * - a missing user becomes an inactive "Removed user" with no usable PIN, so shifts and sales
+ *   keep their cashier link;
+ * - any other orphan row is kept in migration_orphans (table, row as JSON) and taken out.
+ * Returns how many rows were repaired.
+ */
+export function repairOrphans(db: SQLite.Database): number {
+  let repaired = 0
+  for (let pass = 0; pass < 5; pass++) {
+    const violations = db.pragma('foreign_key_check') as Violation[]
+    if (!violations.length) break
+    for (const v of violations) {
+      if (v.rowid == null) continue // WITHOUT ROWID tables: left for the check to report
+      const fk = (db.pragma(`foreign_key_list(${quote(v.table)})`) as { id: number; from: string; to: string | null }[])
+        .filter((f) => f.id === v.fkid)
+      const row = db.prepare(`SELECT * FROM ${quote(v.table)} WHERE rowid = ?`).get(v.rowid) as Record<string, unknown> | undefined
+      if (!row) continue
+      if (v.parent === 'users' && fk.length === 1 && row[fk[0].from] != null) {
+        db.prepare(`INSERT OR IGNORE INTO users (id, name, full_name, pin_hash, role, is_active, created_by)
+                    VALUES (?, 'Removed user', 'Removed user', '!', 'cashier', 0, 'migration')`).run(String(row[fk[0].from]))
+      } else {
+        db.exec(`CREATE TABLE IF NOT EXISTS migration_orphans (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, table_name TEXT NOT NULL, parent_table TEXT, row_json TEXT NOT NULL,
+          moved_at TEXT NOT NULL DEFAULT (datetime('now')))`)
+        db.prepare('INSERT INTO migration_orphans (table_name, parent_table, row_json) VALUES (?, ?, ?)')
+          .run(v.table, v.parent, JSON.stringify(row))
+        db.prepare(`DELETE FROM ${quote(v.table)} WHERE rowid = ?`).run(v.rowid)
+      }
+      repaired++
+    }
+  }
+  if (repaired) console.warn(`[migration] repaired ${repaired} row(s) whose parent was missing (see users "Removed user" and migration_orphans)`)
+  return repaired
 }
 
 function configure(db: SQLite.Database): void {
