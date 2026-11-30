@@ -11,8 +11,8 @@ The point of sale at the counter for [Serve POS](https://github.com/badeeltechno
 
 | Computer | Download |
 |---|---|
-| **Windows** 10 or 11 | [**Download for Windows**](https://github.com/badeeltechnology/servepos-releases/releases/download/v2.19.3/servepos-desktop-2.19.3-setup.exe) (64-bit and 32-bit in one installer) |
-| **macOS** (Apple silicon) | [**Download for Mac**](https://github.com/badeeltechnology/servepos-releases/releases/download/v2.19.3/ServePOS-2.19.3-arm64-mac.zip) |
+| **Windows** 10 or 11 | [**Download for Windows**](https://github.com/badeeltechnology/servepos-releases/releases/latest/download/ServePOS-Windows-setup.exe) (64-bit and 32-bit in one installer) |
+| **macOS** (Apple silicon) | [**Download for Mac**](https://github.com/badeeltechnology/servepos-releases/releases/latest/download/ServePOS-Mac.zip) |
 | **Waiter app** for Android | [**Download the APK**](https://github.com/badeeltechnology/waiterapp/releases/latest/download/ServePOS-Waiter.apk) |
 
 Every version is on the [releases page](https://github.com/badeeltechnology/servepos-releases/releases). Once installed, the POS updates itself.
