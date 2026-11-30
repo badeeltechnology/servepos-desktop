@@ -647,6 +647,24 @@ export default function AdminPanel() {
                 </div>
               </div>
 
+              <div className="mt-3 text-sm">
+                <span className="font-medium">Void approval</span>
+                <p className="text-xs text-gray-400">How a supervisor approves a void. Fingerprint uses this computer's sensor (Touch ID on a Mac, Windows Hello on Windows): the supervisor picks their name, then touches. Enrol only supervisors' fingers on this computer. Without a sensor the POS asks for the PIN.</p>
+                <div className="mt-1.5 flex flex-wrap gap-4" role="radiogroup" aria-label="Void approval">
+                  {[
+                    { v: 'pin', label: 'Supervisor PIN' },
+                    { v: 'fingerprint', label: 'Fingerprint' },
+                    { v: 'either', label: 'Fingerprint or PIN' }
+                  ].map(({ v, label }) => (
+                    <label key={v} className="flex items-center gap-2 text-sm">
+                      <input type="radio" name="void_approval" checked={(receiptConfig.void_approval || 'pin') === v} onChange={() => updateField('void_approval', v)} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <FingerprintCheck />
+              </div>
+
               {/* Print Copy Count */}
               <h4 className="mb-3 mt-5 text-xs font-semibold uppercase text-gray-400">Number of Copies</h4>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1402,5 +1420,28 @@ function SyncNowCard() {
         Pushes completed orders back to ERPNext.
       </p>
     </div>
+  )
+}
+
+
+/** Shows whether this computer has a fingerprint sensor, and lets the supervisor try it. */
+function FingerprintCheck() {
+  const [kind, setKind] = useState<string | null | undefined>(undefined)
+  const [result, setResult] = useState('')
+  useEffect(() => {
+    window.api.biometric.available().then((k) => setKind(k || null)).catch(() => setKind(null))
+  }, [])
+  if (kind === undefined) return <p className="mt-1.5 text-xs text-gray-400">Checking for a fingerprint sensor…</p>
+  if (!kind) return <p className="mt-1.5 text-xs text-amber-700">No fingerprint sensor is set up on this computer, so voids use the supervisor PIN. On Windows, set up Windows Hello Fingerprint in Settings › Accounts › Sign-in options; on a Mac, add a fingerprint in Touch ID.</p>
+  return (
+    <p className="mt-1.5 flex items-center gap-3 text-xs text-gray-500">
+      {kind === 'touch-id' ? 'Touch ID is ready on this Mac.' : 'Windows Hello is ready on this computer.'}
+      <button type="button" className="rounded border px-2 py-1 text-xs font-medium" onClick={async () => {
+        setResult('Touch the sensor…')
+        const r = await window.api.biometric.verify('Test the fingerprint sensor')
+        setResult(r?.ok ? 'Fingerprint recognised.' : r?.error || 'Not recognised')
+      }}>Test it</button>
+      {result && <span>{result}</span>}
+    </p>
   )
 }

@@ -6,6 +6,7 @@ import { writeFileSync, readFileSync } from 'fs'
 import { runSync, getSyncStatus, startAutoSync, stopAndDrainSync } from '../sync/sync-engine'
 import { ERPNextClient, getActiveUrl } from '../sync/erpnext-client'
 import { getPrinters, addPrinter, updatePrinter, deletePrinter, testPrinter, getPrintRoutes, addPrintRoute, deletePrintRoute, discoverUsbPrinters } from '../print/printer'
+import { biometricAvailable, biometricVerify } from '../biometric'
 import { printReceipt, printKots, printAmendmentKot, printWaiterCopy, printPrepDoc, printInvoice, printGuestShare, printVoidSlip, printCloseShift } from '../print/print-engine'
 
 let acceptingRequests = true
@@ -217,6 +218,8 @@ export function registerIpcHandlers(): void {
   // ==================== Users ====================
   handle('users:create', async (_e, name: string, pin: string, role: string, options?: any) => await db.createUser(name, pin, role as 'supervisor' | 'cashier' | 'coordinator', options))
   handle('users:verifyPin', async (_e, pin: string) => await db.verifyPin(pin))
+  handle('biometric:available', async () => await biometricAvailable())
+  handle('biometric:verify', async (_e, reason: string) => await biometricVerify(reason))
   handle('users:getAll', async (_e, role?: string) => await db.getUsers(role))
   handle('users:update', async (_e, id: string, updates: any) => await db.updateUser(id, updates))
   handle('users:delete', async (_e, id: string) => await db.deleteUser(id))

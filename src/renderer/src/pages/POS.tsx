@@ -11,7 +11,7 @@ import PaymentDialog, { PaymentEntry } from '../components/PaymentDialog'
 import TopTabs, { TopTab } from '../components/TopTabs'
 import FloorDetails, { FloorSummary } from '../components/FloorDetails'
 import OpenOrders from '../components/OpenOrders'
-import WaiterOrders, { useWaiterOrders, woLabel } from '../components/WaiterOrders'
+import WaiterOrders, { useWaiterOrders, woLabel, needsCheck } from '../components/WaiterOrders'
 import History from '../components/History'
 import StatusBand from '../components/StatusBand'
 import SupervisorSettings from './SupervisorSettings'
@@ -128,7 +128,7 @@ export default function POS() {
     // Never opens by itself (it used to cover the payment screen): chime + tab count + a toast with View
     onNew: (fresh) => {
       const what = fresh.map(woLabel).slice(0, 2).join(', ') + (fresh.length > 2 ? ` +${fresh.length - 2}` : '')
-      useToast.getState().show('info', `${t('Waiter app')}: ${what} ${autoAccept === false ? t('waiting for you') : t('arrived')}`, { action: { label: t('View'), run: () => setShowWaiterOrders(true) } })
+      useToast.getState().show('info', `${t('Waiter app')}: ${what} ${autoAccept === false || fresh.some(needsCheck) ? t('waiting for you') : t('arrived')}`, { action: { label: t('View'), run: () => setShowWaiterOrders(true) } })
     },
     onAccepted: () => loadActiveOrders()
   })

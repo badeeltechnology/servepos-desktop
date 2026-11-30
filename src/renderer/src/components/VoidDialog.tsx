@@ -8,6 +8,9 @@ import { useBusyWhileOpen } from '../stores/ui'
 // One void flow for everything: a sent line on the ticket, a held/open order, a paid sale.
 // Reason → was it made (waste / return) → optional remarks, with the supervisor PIN inline
 // instead of a fourth step. Same data as before: reason, disposition, remarks.
+// Supervisor tools › Print Format › Voids (void_approval) chooses how a supervisor approves:
+// PIN (default), fingerprint, or either. Fingerprint uses the computer's sensor (Touch ID or Windows
+// Hello): the supervisor picks their name, then touches. Without a sensor it falls back to the PIN.
 
 export interface VoidResult {
   reason: string
@@ -53,6 +56,44 @@ export default function VoidDialog({ target, requirePin, initialQty, onCancel, o
   const [pinError, setPinError] = useState('')
   const [busy, setBusy] = useState(false)
   const verifySeq = useRef(0)
+  const [approval, setApproval] = useState<'pin' | 'fingerprint' | 'either'>('pin')
+  const [bio, setBio] = useState<string | null>(null)
+  const [supervisors, setSupervisors] = useState<{ id: string; name: string }[]>([])
+  const [bioFor, setBioFor] = useState<{ id: string; name: string } | null>(null)
+  const [bioBusy, setBioBusy] = useState(false)
+
+  useEffect(() => {
+    if (!requirePin) return
+    ;(async () => {
+      try {
+        const mode = await window.api.receiptConfig.get('void_approval')
+        const m = mode === 'fingerprint' || mode === 'either' ? mode : 'pin'
+        setApproval(m)
+        if (m === 'pin') return
+        const [kind, sups] = await Promise.all([window.api.biometric.available(), window.api.users.getAll('supervisor')])
+        setBio(kind || null)
+        const list = (sups || []).filter((u: any) => u.is_active !== 0).map((u: any) => ({ id: u.id, name: u.name }))
+        setSupervisors(list)
+        if (list.length === 1) setBioFor(list[0])
+      } catch { /* PIN still works */ }
+    })()
+  }, [requirePin])
+
+  const useFinger = requirePin && approval !== 'pin' && !!bio
+  const usePin = !useFinger || approval === 'either'
+
+  async function touch() {
+    if (!bioFor || bioBusy) return
+    setBioBusy(true)
+    setPinError('')
+    try {
+      const r = await window.api.biometric.verify(t('Approve void: {what}', { what: target.title }))
+      if (r?.ok) setApprover({ id: bioFor.id, name: `${bioFor.name} (${t('fingerprint')})` })
+      else setPinError(r?.error || t('Fingerprint not recognised'))
+    } finally {
+      setBioBusy(false)
+    }
+  }
 
   useEffect(() => {
     window.api.voidReasons.list().then((r: any) => {
@@ -84,7 +125,7 @@ export default function VoidDialog({ target, requirePin, initialQty, onCancel, o
   let label: string
   if (!finalReason) label = t('Choose why')
   else if (!disposition) label = t('Was it made?')
-  else if (!pinOk) label = t('Needs the supervisor PIN')
+  else if (!pinOk) label = useFinger ? (usePin ? t('Needs supervisor approval') : t('Needs a supervisor fingerprint')) : t('Needs the supervisor PIN')
   else label = target.kind === 'line' ? t('Void {n} · {amount}', { n: qty, amount: `${cur} ${money(lineAmount)}` }) : target.amount ? t('Void order · {amount}', { amount: `${cur} ${money(target.amount)}` }) : t('Void order')
 
   async function submit() {
@@ -159,14 +200,33 @@ export default function VoidDialog({ target, requirePin, initialQty, onCancel, o
 
       {requirePin && (
         <div className="flex w-[270px] flex-shrink-0 flex-col gap-2.5 bg-n-deep px-4 py-[18px] text-white">
-          <Cap className="text-n-mist">{t('Supervisor PIN')}</Cap>
+          <Cap className="text-n-mist">{useFinger ? (usePin ? t('Supervisor fingerprint or PIN') : t('Supervisor fingerprint')) : t('Supervisor PIN')}</Cap>
           {approver ? (
             <span className="text-[13px] font-semibold text-n-lamp">{t('Approved by {name}', { name: approver.name })}</span>
           ) : (
-            <span className={cn('text-[13px]', pinError ? 'font-semibold text-n-coral' : 'text-n-frost')}>{pinError || t('A supervisor enters their PIN to approve.')}</span>
+            <span className={cn('text-[13px]', pinError ? 'font-semibold text-n-coral' : 'text-n-frost')}>{pinError || (useFinger ? t('Pick your name, then touch the fingerprint sensor.') : t('A supervisor enters their PIN to approve.'))}</span>
           )}
-          <PinDots count={Math.max(6, pin.length)} filled={approver ? Math.max(6, pin.length) : pin.length} size={14} />
-          <Keypad className="flex-1" onKey={(k) => { if (approver) { setApprover(null); setPin(pinKey('', k)); return } setPinError(''); setPin(pinKey(pin, k)) }} keyClass="text-[28px]" />
+          {useFinger && !approver && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {supervisors.map((s) => (
+                  <button key={s.id} type="button" onClick={() => setBioFor(s)}
+                    className={cn('press rounded px-2.5 py-1.5 text-[13px] font-semibold', bioFor?.id === s.id ? 'bg-n-lamp text-n-ink' : 'bg-n-dim text-white')}>{s.name}</button>
+                ))}
+                {supervisors.length === 0 && <span className="text-[13px] text-n-frost">{t('No supervisors on this POS yet')}</span>}
+              </div>
+              <Btn size="lg" variant="amber" disabled={!bioFor || bioBusy} onClick={touch} className="h-[64px] text-base font-bold">
+                {bioBusy ? t('Touch the sensor…') : t('Approve with fingerprint')}
+              </Btn>
+            </div>
+          )}
+          {usePin && (
+            <>
+              <PinDots count={Math.max(6, pin.length)} filled={approver ? Math.max(6, pin.length) : pin.length} size={14} />
+              <Keypad className="flex-1" onKey={(k) => { if (approver) { setApprover(null); setPin(pinKey('', k)); return } setPinError(''); setPin(pinKey(pin, k)) }} keyClass="text-[28px]" />
+            </>
+          )}
+          {!usePin && <span className="flex-1" />}
         </div>
       )}
     </Dialog>
