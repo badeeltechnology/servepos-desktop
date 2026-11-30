@@ -81,6 +81,12 @@ const api = {
     delete: (id: string) => ipcRenderer.invoke('users:delete', id)
   },
 
+  // Fingerprint approval (Touch ID on macOS, Windows Hello on Windows)
+  biometric: {
+    available: () => ipcRenderer.invoke('biometric:available'),
+    verify: (reason: string) => ipcRenderer.invoke('biometric:verify', reason)
+  },
+
   // Items
   items: {
     get: (group?: string) => ipcRenderer.invoke('items:get', group),
