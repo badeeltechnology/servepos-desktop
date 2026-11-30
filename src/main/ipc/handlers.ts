@@ -6,6 +6,7 @@ import { writeFileSync, readFileSync } from 'fs'
 import { runSync, getSyncStatus, startAutoSync, stopAndDrainSync } from '../sync/sync-engine'
 import { ERPNextClient, getActiveUrl } from '../sync/erpnext-client'
 import { getPrinters, addPrinter, updatePrinter, deletePrinter, testPrinter, getPrintRoutes, addPrintRoute, deletePrintRoute, discoverUsbPrinters } from '../print/printer'
+import { biometricAvailable, biometricVerify } from '../biometric'
 import { printReceipt, printKots, printAmendmentKot, printWaiterCopy, printPrepDoc, printInvoice, printGuestShare, printVoidSlip, printCloseShift } from '../print/print-engine'
 
 let acceptingRequests = true
@@ -217,6 +218,8 @@ export function registerIpcHandlers(): void {
   // ==================== Users ====================
   handle('users:create', async (_e, name: string, pin: string, role: string, options?: any) => await db.createUser(name, pin, role as 'supervisor' | 'cashier' | 'coordinator', options))
   handle('users:verifyPin', async (_e, pin: string) => await db.verifyPin(pin))
+  handle('biometric:available', async () => await biometricAvailable())
+  handle('biometric:verify', async (_e, reason: string) => await biometricVerify(reason))
   handle('users:getAll', async (_e, role?: string) => await db.getUsers(role))
   handle('users:update', async (_e, id: string, updates: any) => await db.updateUser(id, updates))
   handle('users:delete', async (_e, id: string) => await db.deleteUser(id))
@@ -358,7 +361,7 @@ export function registerIpcHandlers(): void {
   const acceptingWaiterOrders = new Map<string, Promise<any>>()
 
   // Shared helper: create local order from waiter order data, apply tax, print KOT
-  async function acceptWaiterOrderLocally(wo: any, client: ERPNextClient): Promise<{ success: boolean; orderId?: string; orderNumber?: string; error?: string; kotPrinted?: boolean; kotError?: string }> {
+  async function acceptWaiterOrderLocally(wo: any, client: ERPNextClient, confirmed = false): Promise<{ success: boolean; orderId?: string; orderNumber?: string; error?: string; kotPrinted?: boolean; kotError?: string }> {
     // Serialize per waiter order name — if another accept is in-flight for the same wo.name,
     // wait for it and return its result instead of creating a duplicate.
     if (wo.name) {
@@ -366,7 +369,7 @@ export function registerIpcHandlers(): void {
       if (inflight) return await inflight
       const p = (async () => {
         try {
-          return await doAcceptWaiterOrderLocally(wo, client)
+          return await doAcceptWaiterOrderLocally(wo, client, confirmed)
         } finally {
           acceptingWaiterOrders.delete(wo.name)
         }
@@ -374,11 +377,14 @@ export function registerIpcHandlers(): void {
       acceptingWaiterOrders.set(wo.name, p)
       return await p
     }
-    return await doAcceptWaiterOrderLocally(wo, client)
+    return await doAcceptWaiterOrderLocally(wo, client, confirmed)
   }
 
-  async function doAcceptWaiterOrderLocally(wo: any, client: ERPNextClient): Promise<{ success: boolean; orderId?: string; orderNumber?: string; error?: string; kotPrinted?: boolean; kotError?: string }> {
+  async function doAcceptWaiterOrderLocally(wo: any, client: ERPNextClient, confirmed = false): Promise<{ success: boolean; orderId?: string; orderNumber?: string; error?: string; kotPrinted?: boolean; kotError?: string }> {
     const database = getDb()
+
+    // A guest QR order that needs a check is accepted only when a cashier tapped Accept (never by auto-accept)
+    if (Number(wo.needs_confirmation) && !confirmed) return { success: false, error: 'This guest order needs a cashier to check and accept it' }
 
     // Check for duplicate — skip if this exact waiter order was already accepted.
     // With the per-name mutex above, this check is now race-free.
@@ -475,7 +481,7 @@ export function registerIpcHandlers(): void {
     await saveDatabase()
 
     // Accept in ERPNext
-    await client.acceptWaiterOrder(wo.name, order.id)
+    await client.acceptWaiterOrder(wo.name, order.id, confirmed)
 
     // Print KOT (this also sets kot_printed = 1)
     let kotPrinted = false
@@ -506,11 +512,11 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  handle('waiterOrders:accept', async (_e, waiterOrderName: string) => {
+  handle('waiterOrders:accept', async (_e, waiterOrderName: string, confirmed?: boolean) => {
     try {
       const client = new ERPNextClient()
       const wo = await client.getDoc('ServePOS Waiter Order', waiterOrderName)
-      return await acceptWaiterOrderLocally(wo, client)
+      return await acceptWaiterOrderLocally(wo, client, !!confirmed)
     } catch (err: any) {
       return { success: false, error: err.message }
     }

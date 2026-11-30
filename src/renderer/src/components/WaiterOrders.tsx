@@ -9,6 +9,8 @@ import { cn } from '../lib/utils'
 // Orders from the waiter app wait here before the kitchen sees them.
 // With waiter_order_auto_accept on (the default), each one is accepted 5 s after it arrives,
 // whether or not this drawer is open; tapping "Hold off" stops the countdown for that order.
+// A guest order from the table QR menu marked needs_confirmation (the first order from a new phone,
+// or every guest order if the outlet asks for it) never auto-accepts: a cashier checks it first.
 
 const AUTO_MS = 5000
 
@@ -17,7 +19,7 @@ export interface WaiterOrdersState {
   deadlines: Record<string, number>
   processing: string | null
   poll: () => Promise<void>
-  accept: (name: string) => Promise<void>
+  accept: (name: string, confirmed?: boolean) => Promise<void>
   reject: (name: string) => Promise<void>
   pause: (name: string) => void
 }
@@ -89,14 +91,14 @@ export function useWaiterOrders({ autoAccept, onNew, onAccepted }: { autoAccept:
     }
   }, [refresh])
 
-  const accept = useCallback(async (name: string) => {
+  const accept = useCallback(async (name: string, confirmed = false) => {
     if (handled.current.has(name)) return
     handled.current.add(name)
     setDeadlines((d) => { const n = { ...d }; delete n[name]; return n })
     setProcessing(name)
     const wo = listRef.current.find((o) => o.name === name)
     try {
-      const res = await window.api.waiterOrders.accept(name)
+      const res = await window.api.waiterOrders.accept(name, confirmed)
       if (res?.success) {
         const what = `${woLabel(wo)}${wo?.waiter_name ? ` (${wo.waiter_name})` : ''}`
         const msg = res.kotPrinted ? `Waiter app: ${what} sent to the kitchen` : `Waiter app: ${what} accepted${res.kotError ? `, but the KOT failed: ${res.kotError}` : ''}`
@@ -131,7 +133,7 @@ export function useWaiterOrders({ autoAccept, onNew, onAccepted }: { autoAccept:
   // Start a 5 s countdown for every waiting order (once the setting is known to be on)
   useEffect(() => {
     if (!autoAccept) { setDeadlines((d) => (Object.keys(d).length ? {} : d)); return }
-    const missing = orders.filter((o) => !paused.current.has(o.name) && !handled.current.has(o.name))
+    const missing = orders.filter((o) => !paused.current.has(o.name) && !handled.current.has(o.name) && !needsCheck(o))
     setDeadlines((d) => {
       let changed = false
       const n = { ...d }
@@ -152,6 +154,11 @@ export function useWaiterOrders({ autoAccept, onNew, onAccepted }: { autoAccept:
   }, [deadlines, processing, accept])
 
   return { orders, deadlines, processing, poll, accept, reject, pause }
+}
+
+/** A guest QR order the cashier must accept by hand. */
+export function needsCheck(wo: any) {
+  return !!Number(wo?.needs_confirmation)
 }
 
 function woTotal(wo: any) {
@@ -211,6 +218,12 @@ export default function WaiterOrders({ state, autoAccept, onClose }: { state: Wa
                     <span className="truncate text-xs text-n-frost">adds to {wo.parent_order ? String(wo.parent_order).replace(/^WO-\d{4}-0*/, 'WO-') : 'the open order'}, already with the kitchen</span>
                   </div>
                 )}
+                {needsCheck(wo) && (
+                  <div className="mx-3.5 mt-2 flex flex-col rounded bg-n-red px-2.5 py-1.5 text-white">
+                    <span className="cond text-lg font-bold leading-tight">Guest order: check before accepting</span>
+                    <span className="text-xs">From the table QR menu, a phone that hasn't ordered before. Make sure someone is at {wo.table ? (/^(table|bed|room|pool)\b/i.test(String(wo.table)) ? String(wo.table) : `table ${wo.table}`) : 'the table'}.</span>
+                  </div>
+                )}
                 {wo.notes && <div className="mx-3.5 mt-2 rounded bg-[#FBEFD9] px-2.5 py-1.5 text-[13px] font-semibold text-[#8A5A00]">{wo.notes}</div>}
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                   {items.map((i: any, idx: number) => {
@@ -232,7 +245,7 @@ export default function WaiterOrders({ state, autoAccept, onClose }: { state: Wa
                   {left !== null && !busy && (
                     <button type="button" onClick={() => pause(wo.name)} className="press h-[60px] w-[84px] rounded-md border-[1.5px] border-n-edge bg-white text-[13px] font-semibold">Hold off</button>
                   )}
-                  <button type="button" disabled={busy} onClick={() => accept(wo.name)}
+                  <button type="button" disabled={busy} onClick={() => accept(wo.name, true)}
                     className={cn('press flex h-[60px] flex-1 flex-col items-center justify-center rounded-md text-base font-bold text-white', busy ? 'bg-n-green' : 'bg-n-deep')}>
                     {busy ? 'Sending to kitchen…' : 'Accept and send'}
                     {left !== null && !busy && <span className="text-xs font-medium text-n-mist">automatically in {left}s</span>}
@@ -258,7 +271,7 @@ export default function WaiterOrders({ state, autoAccept, onClose }: { state: Wa
           <div className="flex flex-col gap-1.5 rounded-md bg-n-deep px-3.5 py-3 text-[13px] leading-normal text-n-frost">
             <span className="font-semibold text-white">{autoAccept ? 'Auto-accept is on' : 'Auto-accept is off'}</span>
             <span>{autoAccept
-              ? 'Each order goes to the kitchen 5 seconds after it arrives. Tap Hold off to check one first.'
+              ? 'Each order goes to the kitchen 5 seconds after it arrives. Tap Hold off to check one first. Guest orders marked in red always wait for you.'
               : 'Orders wait here until a cashier accepts them. An admin can turn auto-accept on in Settings.'}</span>
           </div>
           <span className="flex-1" />

@@ -19,6 +19,8 @@
 //                     in-app update state (default: not checked yet, no chip). "Update now"
 //                     from available runs a ~3 s download; install() records __mock.installed.
 //   ?channel=pilot|off  update channel (default stable)
+//   ?void=fingerprint|either  void approval (default pin); ?bio=none hides the fingerprint sensor
+//   ?guestcheck=1     the first waiter order is a guest QR order that needs a check
 
 import { useSessionGuard } from '../stores/ui'
 
@@ -188,7 +190,8 @@ const receiptConfig: Record<string, string> = {
   footer_message: 'Thank you, visit again', footer_message_ar: 'شكراً لزيارتكم', show_arabic: '1', show_arabic_items: '1', currency_symbol: OMR ? 'OMR' : 'QAR', currency_position: 'before', currency_decimals: OMR ? '' : '2',
   tax_enabled: OMR && opt.tax !== '0' ? '1' : '0', tax_rate: OMR && opt.tax !== '0' ? '5' : '0', tax_label: 'VAT', discount_enabled: '1', discount_permission: 'all_users', show_description_on_pos: '1',
   waiter_order_auto_accept: opt.autoAccept ? '1' : '0', receipt_auto_print: '1', kot_copies: '1', receipt_copies: '1', show_cashier_name: '1', vat_number: '', cr_number: '',
-  ...(opt.directPay ? { direct_pay: opt.directPay } : {})
+  ...(opt.directPay ? { direct_pay: opt.directPay } : {}),
+  ...(q.get('void') ? { void_approval: q.get('void') as string } : {})
 }
 
 // ------------------------------------------------------------------ session + orders
@@ -315,6 +318,7 @@ let waiterOrders: any[] = [
   { name: 'WO-2026-00121', waiter_name: 'Ahmed', table: 'T8', room: 'Terrace', order_type: 'Dine In', guests: 4, created: ago(0), status: 'Pending', notes: 'Bring with the mains', parent_order: 'WO-2026-00102', round_no: 2,
     items: [{ item_code: code('Iced Latte'), item_name: 'Iced Latte', qty: 2, rate: 28, modifier_total: 0 }, { item_code: code('Water 500 ml'), item_name: 'Water 500 ml', qty: 2, rate: 6, modifier_total: 0 }] }
 ]
+if (q.get('guestcheck') === '1' && waiterOrders[0]) Object.assign(waiterOrders[0], { is_guest_order: 1, needs_confirmation: 1, waiter_name: 'Guest Order' })
 if (LARGE) for (const w of waiterOrders) if (LARGE_SEAT[w.table]) { w.table = LARGE_SEAT[w.table]; w.room = tables.find((t) => t.name === w.table)?.room }
 const woVisibleAt = opt.wo === 'now' ? 0 : opt.wo === 'later' ? Date.now() + 12000 : Infinity
 
@@ -351,6 +355,10 @@ const impl: Record<string, Record<string, (...a: any[]) => any>> = {
     setBulk: (c: Record<string, string>) => { Object.assign(receiptConfig, c); return true }
   },
   admin: { verify: (u: string, p: string) => u === 'admin' && p === 'admin', exists: () => true, create: () => true, updatePassword: () => true },
+  biometric: {
+    available: () => (q.get('bio') === 'none' ? null : 'touch-id'),
+    verify: () => new Promise((r) => setTimeout(() => r({ ok: true }), 900))
+  },
   users: {
     verifyPin: (pin: string) => { const u = users.find((x) => x.pin === pin && x.is_active); if (!u) return null; const { pin: _p, ...rest } = u; void _p; return clone(rest) },
     getAll: (role?: string) => clone(users.filter((u) => !role || u.role === role).map(({ pin: _p, ...r }) => r)),
@@ -462,9 +470,10 @@ const impl: Record<string, Record<string, (...a: any[]) => any>> = {
   },
   waiterOrders: {
     getPending: () => (Date.now() >= woVisibleAt ? clone(waiterOrders) : []),
-    accept: async (name: string) => {
+    accept: async (name: string, confirmed?: boolean) => {
       await sleep(300)
       const wo = waiterOrders.find((w) => w.name === name); if (!wo) return { success: false, error: 'Already handled' }
+      if (Number(wo.needs_confirmation) && !confirmed) return { success: false, error: 'This guest order needs a cashier to check and accept it' }
       waiterOrders = waiterOrders.filter((w) => w.name !== name)
       const o = makeOrder({ table_name: wo.table, room: wo.room, guests: wo.guests, waiter_id: wo.waiter_name, waiter_name: wo.waiter_name, created_at: ago(0) }, wo.items.map((i: any) => ({ item_code: i.item_code, item_name: i.item_name, qty: i.qty, rate: i.rate, modifiers: i.modifiers ? JSON.stringify(i.modifiers) : null, modifier_total: i.modifier_total || 0, amount: (i.rate + (i.modifier_total || 0)) * i.qty, special_instructions: i.special_instructions || null, kot_printed: 1 })))
       log(o.id, 'kot', 'auto', wo.waiter_name)
