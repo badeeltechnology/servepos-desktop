@@ -165,6 +165,16 @@ function woTotal(wo: any) {
   return (wo.items || []).reduce((s: number, i: any) => s + (i.rate + (i.modifier_total || 0)) * i.qty, 0)
 }
 
+// The server sends a line's modifiers as JSON text (a Small Text field); older data may hold a list
+// or nothing. Never let one odd line blank the panel.
+function modList(v: unknown): any[] {
+  if (Array.isArray(v)) return v
+  if (typeof v === 'string' && v.trim()) {
+    try { const parsed = JSON.parse(v); return Array.isArray(parsed) ? parsed : [] } catch { return [] }
+  }
+  return []
+}
+
 export default function WaiterOrders({ state, autoAccept, onClose }: { state: WaiterOrdersState; autoAccept: boolean; onClose: () => void }) {
   useTick(250)
   const { orders, deadlines, processing, accept, reject, pause } = state
@@ -227,7 +237,7 @@ export default function WaiterOrders({ state, autoAccept, onClose }: { state: Wa
                 {wo.notes && <div className="mx-3.5 mt-2 rounded bg-[#FBEFD9] px-2.5 py-1.5 text-[13px] font-semibold text-[#8A5A00]">{wo.notes}</div>}
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                   {items.map((i: any, idx: number) => {
-                    const mods = [...(i.modifiers || []).map((m: any) => m.name), i.special_instructions].filter(Boolean).join(', ')
+                    const mods = [...modList(i.modifiers).map((m: any) => m?.name), i.special_instructions].filter(Boolean).join(', ')
                     return (
                       <div key={idx} className="flex min-h-[40px] items-center gap-2.5 px-2 py-1">
                         <span className="cond num inline-flex h-[22px] min-w-[22px] items-center justify-center rounded px-[5px] text-[15px] font-bold text-white" style={{ background: itemColor(i.item_code, i.item_name) }}>{i.qty}</span>

@@ -525,7 +525,10 @@ async function runV2(browser, W) {
   await step('Coordinator: modifiers, notes, allergy, pre-midnight order', async () => {
     await pin(page, '444444')
     await page.getByText('Nut allergy, seat 2').waitFor({ timeout: 4000 })
-    await page.getByText('T2', { exact: true }).waitFor({ timeout: 4000 })
+    // T2 started 25 minutes before midnight: "Today" keeps it only while it is under 12 hours old
+    const d = new Date(), ageMin = d.getHours() * 60 + d.getMinutes() + 25
+    if (ageMin < 12 * 60) await page.getByText('T2', { exact: true }).waitFor({ timeout: 4000 })
+    else if (await page.getByText('T2', { exact: true }).count()) throw new Error('T2 is over 12 hours old but still shows')
     await v2(page, 'coordinator')
   })
   await page.close()
