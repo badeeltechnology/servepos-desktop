@@ -89,8 +89,25 @@ jobs:
   release:
     needs: [build-mac, build-windows]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A version tag (v2.20.0), or "Run workflow" by hand: then the version comes from package.json
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Version
+        id: ver
+        run: |
+          V="$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            [ "${GITHUB_REF_NAME#v}" = "$V" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json $V"; exit 1; }
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
         with:
@@ -105,7 +122,7 @@ jobs:
 
       - name: Copies with fixed names, for download links that always get the latest version
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${{ steps.ver.outputs.version }}"
           cp "dist/servepos-desktop-$V-setup.exe" dist/ServePOS-Windows-setup.exe
           cp "dist/ServePOS-$V-arm64-mac.zip" dist/ServePOS-Mac.zip
 
@@ -113,12 +130,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           repository: badeeltechnology/servepos-releases
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.tag }}
           files: dist/*
           draft: false
           prerelease: false
-          body: "ServePOS Desktop ${{ github.ref_name }}"
+          body: "ServePOS Desktop ${{ steps.ver.outputs.tag }}"
           # action-gh-release v2 reads the token input only; the GITHUB_TOKEN env var is ignored,
           # so the default token (no access to servepos-releases) was used and every release failed.
           token: ${{ secrets.RELEASE_PAT }}
