@@ -254,6 +254,8 @@ export class ERPNextClient {
     return this.callMethod('servepos.api.registry.get_active_orders', {
       pos_profile,
       statuses: 'Pending',
+      // this POS holds guest orders that need a check; older ones never get them
+      can_confirm: 1
     })
   }
 
@@ -262,8 +264,8 @@ export class ERPNextClient {
     return this.callMethod('servepos.api.registry.get_pos_bundle', { pos_profile })
   }
 
-  async acceptWaiterOrder(orderName: string, posOrderId: string): Promise<any> {
-    return this.callMethod('servepos.api.waiter.accept_order', { order_name: orderName, pos_order_id: posOrderId })
+  async acceptWaiterOrder(orderName: string, posOrderId: string, confirmed = false): Promise<any> {
+    return this.callMethod('servepos.api.waiter.accept_order', { order_name: orderName, pos_order_id: posOrderId, confirmed: confirmed ? 1 : 0 })
   }
 
   async getTaxTemplates(company: string): Promise<any[]> {

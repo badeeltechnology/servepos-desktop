@@ -19,7 +19,7 @@ export interface WaiterOrdersState {
   deadlines: Record<string, number>
   processing: string | null
   poll: () => Promise<void>
-  accept: (name: string) => Promise<void>
+  accept: (name: string, confirmed?: boolean) => Promise<void>
   reject: (name: string) => Promise<void>
   pause: (name: string) => void
 }
@@ -91,14 +91,14 @@ export function useWaiterOrders({ autoAccept, onNew, onAccepted }: { autoAccept:
     }
   }, [refresh])
 
-  const accept = useCallback(async (name: string) => {
+  const accept = useCallback(async (name: string, confirmed = false) => {
     if (handled.current.has(name)) return
     handled.current.add(name)
     setDeadlines((d) => { const n = { ...d }; delete n[name]; return n })
     setProcessing(name)
     const wo = listRef.current.find((o) => o.name === name)
     try {
-      const res = await window.api.waiterOrders.accept(name)
+      const res = await window.api.waiterOrders.accept(name, confirmed)
       if (res?.success) {
         const what = `${woLabel(wo)}${wo?.waiter_name ? ` (${wo.waiter_name})` : ''}`
         const msg = res.kotPrinted ? `Waiter app: ${what} sent to the kitchen` : `Waiter app: ${what} accepted${res.kotError ? `, but the KOT failed: ${res.kotError}` : ''}`
@@ -245,7 +245,7 @@ export default function WaiterOrders({ state, autoAccept, onClose }: { state: Wa
                   {left !== null && !busy && (
                     <button type="button" onClick={() => pause(wo.name)} className="press h-[60px] w-[84px] rounded-md border-[1.5px] border-n-edge bg-white text-[13px] font-semibold">Hold off</button>
                   )}
-                  <button type="button" disabled={busy} onClick={() => accept(wo.name)}
+                  <button type="button" disabled={busy} onClick={() => accept(wo.name, true)}
                     className={cn('press flex h-[60px] flex-1 flex-col items-center justify-center rounded-md text-base font-bold text-white', busy ? 'bg-n-green' : 'bg-n-deep')}>
                     {busy ? 'Sending to kitchen…' : 'Accept and send'}
                     {left !== null && !busy && <span className="text-xs font-medium text-n-mist">automatically in {left}s</span>}

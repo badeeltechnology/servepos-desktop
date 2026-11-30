@@ -470,9 +470,10 @@ const impl: Record<string, Record<string, (...a: any[]) => any>> = {
   },
   waiterOrders: {
     getPending: () => (Date.now() >= woVisibleAt ? clone(waiterOrders) : []),
-    accept: async (name: string) => {
+    accept: async (name: string, confirmed?: boolean) => {
       await sleep(300)
       const wo = waiterOrders.find((w) => w.name === name); if (!wo) return { success: false, error: 'Already handled' }
+      if (Number(wo.needs_confirmation) && !confirmed) return { success: false, error: 'This guest order needs a cashier to check and accept it' }
       waiterOrders = waiterOrders.filter((w) => w.name !== name)
       const o = makeOrder({ table_name: wo.table, room: wo.room, guests: wo.guests, waiter_id: wo.waiter_name, waiter_name: wo.waiter_name, created_at: ago(0) }, wo.items.map((i: any) => ({ item_code: i.item_code, item_name: i.item_name, qty: i.qty, rate: i.rate, modifiers: i.modifiers ? JSON.stringify(i.modifiers) : null, modifier_total: i.modifier_total || 0, amount: (i.rate + (i.modifier_total || 0)) * i.qty, special_instructions: i.special_instructions || null, kot_printed: 1 })))
       log(o.id, 'kot', 'auto', wo.waiter_name)
