@@ -80,6 +80,8 @@ function formatElapsed(minutes: number): string {
   return `${h}h ${m}m`
 }
 
+const CARRY_OVER_MS = 12 * 60 * 60 * 1000
+
 function todayLocal(): string {
   const d = new Date()
   const y = d.getFullYear()
@@ -240,8 +242,10 @@ export default function CoordinatorScreen({ onBack }: { onBack?: () => void } = 
     const m = String(d.getMonth() + 1).padStart(2, '0')
     const day = String(d.getDate()).padStart(2, '0')
     const key = `${y}-${m}-${day}`
-    // "Today" also keeps still-open orders started before midnight (they are still on the pass)
-    return dateFilter === todayLocal() ? key <= dateFilter : key === dateFilter
+    // "Today" also keeps still-open orders started before midnight (they are still on the pass),
+    // but only from the last 12 hours: older ones were served long ago, whatever their status says
+    if (dateFilter !== todayLocal()) return key === dateFilter
+    return key === dateFilter || (key < dateFilter && Date.now() - d.getTime() < CARRY_OVER_MS)
   }), [orders, dateFilter])
 
   // Unique values for dropdowns (based on date-filtered set)
@@ -434,7 +438,7 @@ export default function CoordinatorScreen({ onBack }: { onBack?: () => void } = 
         } />
 
       {/* Stage counts double as filters */}
-      <div className="flex h-14 flex-shrink-0 items-center gap-2 bg-n-rail px-2.5">
+      <div className="flex min-h-14 flex-shrink-0 flex-wrap items-center gap-2 bg-n-rail px-2.5 py-1.5">
         {onBack && <Btn variant="rail" onClick={onBack}>‹ Back to POS</Btn>}
         <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}
           className={cn('press flex h-11 items-center gap-2.5 rounded-md px-3.5 text-sm font-semibold', filter === 'all' ? 'bg-white text-n-deep' : 'bg-n-deep text-white')}>

@@ -222,6 +222,19 @@ export async function syncUp(): Promise<SyncResult> {
             [docname, order.id]
           )
           result.synced++
+
+          // A waiter-app order is paid: close it on the server, or it stays Accepted / Ready
+          // there for ever (kitchen screens and the waiter app keep showing it)
+          if (order.waiter_order_name) {
+            try {
+              await client.callMethod('servepos.api.waiter.update_order_status_by_pos', {
+                pos_order_id: order.waiter_order_name,
+                status: 'Completed'
+              })
+            } catch {
+              // Non-critical — the sale itself is synced
+            }
+          }
         }
       } catch (err: any) {
         await db.run(
