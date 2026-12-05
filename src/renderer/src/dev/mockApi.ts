@@ -469,7 +469,8 @@ const impl: Record<string, Record<string, (...a: any[]) => any>> = {
     updateStatus: (id: string, status: string) => { const o = orders.find((x) => x.id === id); if (o) o.status = status; if (status === 'Ready to Serve') log(id, 'invoice', 'auto', 'Kitchen pass'); return { success: true } }
   },
   waiterOrders: {
-    getPending: () => (Date.now() >= woVisibleAt ? clone(waiterOrders) : []),
+    // the server sends each line's modifiers as JSON text (Small Text field), not a list
+    getPending: () => (Date.now() >= woVisibleAt ? clone(waiterOrders).map((wo: any) => ({ ...wo, items: wo.items.map((i: any) => ({ ...i, modifiers: i.modifiers ? JSON.stringify(i.modifiers) : null })) })) : []),
     accept: async (name: string, confirmed?: boolean) => {
       await sleep(300)
       const wo = waiterOrders.find((w) => w.name === name); if (!wo) return { success: false, error: 'Already handled' }

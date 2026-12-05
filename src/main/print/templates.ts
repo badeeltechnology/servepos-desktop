@@ -47,6 +47,28 @@ function qtyRateText(item: { qty: number; rate: number; amount: number; modifier
   return `   ${item.qty} x ${item.rate.toFixed(decimals)}`
 }
 
+/** A line's price before its own discount, and that discount. The stored line amount is after it, so
+ *  printing only the amount showed "2 x 15.00 ... 27.00" with nothing saying why. */
+function lineDiscount(item: { qty: number; rate: number; amount: number; modifiers?: { price: number }[]; discountPercent?: number; discountAmount?: number }): { gross: number; off: number; label: string } {
+  const extra = (item.modifiers || []).reduce((sum, m) => sum + (m.price || 0), 0)
+  const gross = (item.rate + extra) * item.qty
+  const off = Math.round((gross - item.amount) * 1000) / 1000
+  if (!(item.discountPercent || item.discountAmount) || off <= 0.0005) return { gross: item.amount, off: 0, label: '' }
+  const pct = item.discountPercent || 0
+  return { gross, off, label: pct > 0 && !item.discountAmount ? `${pctText(pct)}% off` : 'Discount' }
+}
+
+function pctText(p: number): string {
+  return String(Number(p.toFixed(2)))
+}
+
+/** "Discount 10% (Happy hour)": the percentage only when the whole bill discount is a percentage. */
+function billDiscountLabel(data: { discountPercent?: number; discountFixed?: number; promoName?: string }): string {
+  const pct = data.discountPercent || 0
+  const base = pct > 0 && !data.discountFixed ? `Discount ${pctText(pct)}%` : 'Discount'
+  return data.promoName ? `${base} (${data.promoName})` : base
+}
+
 /** An option under its item. Its price is shown inline, not in the amount column, where it read as an extra charge. */
 function modifierText(indent: string, mod: { name: string; price?: number }, decimals: number): string {
   return (mod.price || 0) > 0 ? `${indent}+ ${mod.name} (${(mod.price as number).toFixed(decimals)})` : `${indent}+ ${mod.name}`
@@ -86,6 +108,9 @@ interface ReceiptData {
   taxLabel: string
   taxRate: number
   discountAmount: number
+  /** the bill discount as entered: a percentage, a fixed amount, or both */
+  discountPercent?: number
+  discountFixed?: number
   grandTotal: number
   payments: { method: string; amount: number }[]
   change: number
@@ -161,7 +186,7 @@ function generateReceiptClassic(data: ReceiptData, config: Record<string, string
   // Items
   for (const item of data.items) {
     const qtyStr = ` ${item.qty}   `
-    const amtStr = item.amount.toFixed(decimals)
+    const amtStr = lineDiscount(item).gross.toFixed(decimals)
     lines.push(formatLine(`${qtyStr}${item.itemName}`, amtStr))
 
     // Arabic item name
@@ -195,6 +220,8 @@ function generateReceiptClassic(data: ReceiptData, config: Record<string, string
     if (item.specialInstructions) {
       lines.push(`     "${item.specialInstructions}"`)
     }
+    const ld = lineDiscount(item)
+    if (ld.off > 0) lines.push(formatLine(`     ${ld.label}`, `-${ld.off.toFixed(decimals)}`))
   }
 
   lines.push(getDashLine())
@@ -202,7 +229,7 @@ function generateReceiptClassic(data: ReceiptData, config: Record<string, string
   // Totals
   lines.push(formatLine('Subtotal:', fmtAmt(data.subtotal)))
   if (data.discountAmount > 0) {
-    const discLabel = data.promoName ? `Discount (${data.promoName}):` : 'Discount:'
+    const discLabel = `${billDiscountLabel(data)}:`
     lines.push(formatLine(discLabel, `-${fmtAmt(data.discountAmount)}`))
   }
   if (data.taxTotal > 0) {
@@ -313,7 +340,7 @@ function generateReceiptModern(data: ReceiptData, config: Record<string, string>
     }
 
     // Qty x Rate = Amount on next line, right-aligned amount
-    lines.push(formatLine(qtyRateText(item, decimals), item.amount.toFixed(decimals)))
+    lines.push(formatLine(qtyRateText(item, decimals), lineDiscount(item).gross.toFixed(decimals)))
 
     // Descriptions
     if (showDescEn && item.description) {
@@ -340,6 +367,8 @@ function generateReceiptModern(data: ReceiptData, config: Record<string, string>
     if (item.specialInstructions) {
       lines.push(`   * ${item.specialInstructions}`)
     }
+    const ld = lineDiscount(item)
+    if (ld.off > 0) lines.push(formatLine(`   ${ld.label}`, `-${ld.off.toFixed(decimals)}`))
   }
 
   lines.push(getSeparatorLine())
@@ -347,7 +376,7 @@ function generateReceiptModern(data: ReceiptData, config: Record<string, string>
   // Totals — right-aligned with clear labels
   lines.push(formatLine('  Subtotal', fmtAmt(data.subtotal)))
   if (data.discountAmount > 0) {
-    const discLabel = data.promoName ? `  Discount (${data.promoName})` : '  Discount'
+    const discLabel = `  ${billDiscountLabel(data)}`
     lines.push(formatLine(discLabel, `-${fmtAmt(data.discountAmount)}`))
   }
   if (data.taxTotal > 0) {
@@ -412,10 +441,17 @@ interface WaiterCopyData {
     amount: number
     modifiers?: { name: string; price: number }[]
     specialInstructions?: string
+    discountPercent?: number
+    discountAmount?: number
   }[]
   subtotal: number
   discountAmount: number
+  discountPercent?: number
+  discountFixed?: number
   promoName?: string
+  taxTotal?: number
+  taxLabel?: string
+  taxRate?: number
   grandTotal: number
   orderNotes?: string
 }
@@ -458,7 +494,7 @@ export function generateWaiterCopy(data: WaiterCopyData): string {
 
   for (const item of data.items) {
     const qtyStr = ` ${item.qty}   `
-    lines.push(formatLine(`${qtyStr}${item.itemName}`, item.amount.toFixed(decimals)))
+    lines.push(formatLine(`${qtyStr}${item.itemName}`, lineDiscount(item).gross.toFixed(decimals)))
 
     if (showArabicItems && item.itemNameAr) {
       lines.push(`     ${item.itemNameAr}`)
@@ -472,6 +508,8 @@ export function generateWaiterCopy(data: WaiterCopyData): string {
     if (item.specialInstructions) {
       lines.push(`     * ${item.specialInstructions}`)
     }
+    const ld = lineDiscount(item)
+    if (ld.off > 0) lines.push(formatLine(`     ${ld.label}`, `-${ld.off.toFixed(decimals)}`))
   }
 
   lines.push(getSeparatorLine())
@@ -480,8 +518,11 @@ export function generateWaiterCopy(data: WaiterCopyData): string {
   lines.push(CMD.ALIGN_LEFT)
   lines.push(formatLine('Subtotal:', fmtAmt(data.subtotal)))
   if (data.discountAmount > 0) {
-    const discLabel = data.promoName ? `Discount (${data.promoName}):` : 'Discount:'
+    const discLabel = `${billDiscountLabel(data)}:`
     lines.push(formatLine(discLabel, `-${fmtAmt(data.discountAmount)}`))
+  }
+  if (data.taxTotal && data.taxTotal > 0) {
+    lines.push(formatLine(`${data.taxLabel || 'VAT'} (${data.taxRate}%):`, fmtAmt(data.taxTotal)))
   }
 
   // Total
@@ -731,7 +772,7 @@ function generateInvoiceClassic(data: ReceiptData, config: Record<string, string
 
   for (const item of data.items) {
     const qtyStr = ` ${item.qty}   `
-    const amtStr = item.amount.toFixed(decimals)
+    const amtStr = lineDiscount(item).gross.toFixed(decimals)
     lines.push(formatLine(`${qtyStr}${item.itemName}`, amtStr))
 
     if (showArabicItems && item.itemNameAr) {
@@ -757,12 +798,14 @@ function generateInvoiceClassic(data: ReceiptData, config: Record<string, string
     if (item.specialInstructions) {
       lines.push(`     "${item.specialInstructions}"`)
     }
+    const ld = lineDiscount(item)
+    if (ld.off > 0) lines.push(formatLine(`     ${ld.label}`, `-${ld.off.toFixed(decimals)}`))
   }
 
   lines.push(getDashLine())
   lines.push(formatLine('Subtotal:', fmtAmt(data.subtotal)))
   if (data.discountAmount > 0) {
-    const discLabel = data.promoName ? `Discount (${data.promoName}):` : 'Discount:'
+    const discLabel = `${billDiscountLabel(data)}:`
     lines.push(formatLine(discLabel, `-${fmtAmt(data.discountAmount)}`))
   }
   if (data.taxTotal > 0) {
@@ -844,7 +887,7 @@ function generateInvoiceModern(data: ReceiptData, config: Record<string, string>
     if (showArabicItems && item.itemNameAr) {
       lines.push(`   ${item.itemNameAr}`)
     }
-    lines.push(formatLine(qtyRateText(item, decimals), item.amount.toFixed(decimals)))
+    lines.push(formatLine(qtyRateText(item, decimals), lineDiscount(item).gross.toFixed(decimals)))
     if (showDescEn && item.description) {
       const maxLen = 29
       for (let i = 0; i < item.description.length; i += maxLen) {
@@ -865,12 +908,14 @@ function generateInvoiceModern(data: ReceiptData, config: Record<string, string>
     if (item.specialInstructions) {
       lines.push(`   * ${item.specialInstructions}`)
     }
+    const ld = lineDiscount(item)
+    if (ld.off > 0) lines.push(formatLine(`   ${ld.label}`, `-${ld.off.toFixed(decimals)}`))
   }
 
   lines.push(getSeparatorLine())
   lines.push(formatLine('  Subtotal', fmtAmt(data.subtotal)))
   if (data.discountAmount > 0) {
-    const discLabel = data.promoName ? `  Discount (${data.promoName})` : '  Discount'
+    const discLabel = `  ${billDiscountLabel(data)}`
     lines.push(formatLine(discLabel, `-${fmtAmt(data.discountAmount)}`))
   }
   if (data.taxTotal > 0) {
