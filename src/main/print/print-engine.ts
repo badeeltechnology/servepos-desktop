@@ -149,6 +149,8 @@ export async function printReceipt(orderId: string): Promise<{ success: boolean;
     taxLabel,
     taxRate,
     discountAmount: totalDiscount,
+    discountPercent: discPct,
+    discountFixed: discAmt,
     grandTotal: computedGrandTotal,
     payments: payments.map((p: any) => ({ method: /^Guest \d/.test(p.reference || '') ? `${p.payment_method} (${p.reference})` : p.payment_method, amount: p.amount })),
     change: payments.some((p: any) => p.payment_method === 'Card') ? 0 : Math.max(0, totalPaid - computedGrandTotal),
@@ -279,6 +281,8 @@ export async function printInvoice(orderId: string, cartDiscount?: { percent: nu
     taxLabel,
     taxRate,
     discountAmount: totalDiscount,
+    discountPercent: discPct,
+    discountFixed: discAmt,
     grandTotal: cartDiscount?.grandTotal ?? order.grand_total ?? Math.max(0, afterDiscount + taxTotal),
     payments: [],
     change: 0,
@@ -505,6 +509,9 @@ export async function printWaiterCopy(orderId: string, cartDiscount?: { percent:
   const discAmt = cartDiscount?.amount ?? order.discount_amount ?? 0
   const totalDiscount = subtotal * (discPct / 100) + discAmt
   const afterDiscount = Math.max(0, subtotal - totalDiscount)
+  const waiterTaxCfg = getAllReceiptConfig()
+  const waiterTaxRate = waiterTaxCfg.tax_enabled === '1' ? parseFloat(waiterTaxCfg.tax_rate || '0') : 0
+  const waiterTax = afterDiscount * (waiterTaxRate / 100)
 
   const waiterData = {
     orderNumber: order.order_number,
@@ -522,13 +529,21 @@ export async function printWaiterCopy(orderId: string, cartDiscount?: { percent:
         rate: item.rate,
         amount: item.amount,
         modifiers: item.modifiers ? JSON.parse(item.modifiers) : undefined,
-        specialInstructions: item.special_instructions
+        specialInstructions: item.special_instructions,
+        discountPercent: item.discount_percent,
+        discountAmount: item.discount_amount
       }
     })),
     subtotal,
     discountAmount: totalDiscount,
+    discountPercent: discPct,
+    discountFixed: discAmt,
     promoName: cartDiscount?.promoName ?? order.promo_name ?? undefined,
-    grandTotal: afterDiscount
+    // the waiter collects the bill: its total includes tax, like the receipt
+    taxTotal: waiterTax,
+    taxLabel: waiterTaxCfg.tax_label || 'VAT',
+    taxRate: waiterTaxRate,
+    grandTotal: Math.max(0, afterDiscount + waiterTax)
   }
 
   const copy = generateWaiterCopy(waiterData)
